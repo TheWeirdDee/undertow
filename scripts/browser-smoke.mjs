@@ -1,14 +1,13 @@
 /**
- * Drives the verdict console with a real headless browser (Playwright) and
- * proves the money-shot transition end to end: exposed -> remediate ->
- * declared-green / persistence-red -> evidence path renders. Screenshots
- * land in docs/screenshots/ (used in the README and demo video).
+ * Drives the whole stranger's path with a real headless browser (Playwright):
+ * landing page renders -> CTA lands on the console with an incident AND a
+ * service pre-selected (evidence rail never empty) -> remediate -> the
+ * money-shot transition renders with real evidence paths. Screenshots land
+ * in docs/screenshots/ (used in the README and demo video).
  *
  * Run against a PRODUCTION build (`npm run build && npx next start -p 3001`)
  * for real numbers -- `npm run dev`'s on-demand compilation adds tens of
- * seconds to first-hit timings that have nothing to do with the product
- * (confirmed live: same flow, same data, 2.1s page load / 155ms remediate
- * transition in production vs. 20-46s in dev on first hit).
+ * seconds to first-hit timings that have nothing to do with the product.
  */
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -28,16 +27,35 @@ async function main() {
   });
   page.on('pageerror', (err) => consoleErrors.push('PAGEERROR: ' + err.message));
 
+  // ---------- Landing page ----------
+  console.log(`Navigating to ${BASE_URL}/ (landing) ...`);
+  await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
+  const headline = await page.locator('h1').first().textContent();
+  console.log('Landing headline:', headline?.trim());
+  const moneyShotStatic = await page.locator('text=/still reachable/').first().textContent();
+  console.log('Landing static money-shot line:', moneyShotStatic?.trim());
+  const howToSteps = await page.locator('ol li').count();
+  console.log('Landing "how to read" steps found:', howToSteps);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, '00-landing.png'), fullPage: true });
+
+  // ---------- CTA -> console, pre-selected ----------
   const t0 = Date.now();
-  console.log(`Navigating to ${BASE_URL} ...`);
-  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await page.locator('a:has-text("See it on a live incident")').click();
+  await page.waitForURL(/\/console/);
   await page.waitForSelector('text=/EXPOSED —/', { timeout: 30000 });
-  console.log(`Exposure list rendered after ${Date.now() - t0}ms`);
+  console.log(`CTA -> console rendered after ${Date.now() - t0}ms`);
+
+  const selectedIncidentHeading = await page.locator('h1').first().textContent();
+  console.log('Pre-selected incident on console:', selectedIncidentHeading?.trim());
+
+  const evidencePanelText = await page.locator('aside').last().textContent();
+  const evidencePreSelected = !evidencePanelText?.includes('Select a service to see the traversal');
+  console.log('Evidence rail pre-selected (not empty) on load:', evidencePreSelected);
+
+  const explainer = await page.locator('text=/ordinary blast radius/').count();
+  console.log('Verdict-stage explainer line present:', explainer > 0);
 
   await page.screenshot({ path: join(SCREENSHOT_DIR, '01-exposed-pre-remediation.png'), fullPage: true });
-
-  const exposedHeader = await page.locator('text=/EXPOSED —/').first().textContent().catch(() => null);
-  console.log('Exposed header text:', exposedHeader);
 
   const rowCount = await page.locator('main button:has-text("view evidence")').count();
   console.log('Exposed service rows found:', rowCount);
@@ -46,9 +64,7 @@ async function main() {
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(SCREENSHOT_DIR, '02-evidence-panel.png'), fullPage: true });
 
-  const evidenceText = await page.locator('aside').last().textContent();
-  console.log('Evidence panel text (first 300 chars):', evidenceText?.slice(0, 300));
-
+  // ---------- Remediate ----------
   const t1 = Date.now();
   await page.locator('button:has-text("Run remediation")').click();
   await page.waitForSelector('text=/npm uninstall: clean/', { timeout: 30000 });
@@ -58,6 +74,7 @@ async function main() {
   await page.screenshot({ path: join(SCREENSHOT_DIR, '03-money-shot.png'), fullPage: true });
 
   const bannerText = await page.locator('main').first().textContent();
+  console.log('Includes "survived remediation" badge:', bannerText?.toLowerCase().includes('survived remediation'));
   console.log('Includes "still reachable":', bannerText?.includes('still reachable'));
   console.log('Includes "checkout-api":', bannerText?.includes('checkout-api'));
   console.log('Includes "internal-cli":', bannerText?.includes('internal-cli'));

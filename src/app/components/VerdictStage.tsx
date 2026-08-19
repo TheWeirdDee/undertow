@@ -1,6 +1,6 @@
 'use client';
 
-import { ShieldAlert, ShieldCheck, FileWarning, Loader2 } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, FileWarning, Loader2, Info } from 'lucide-react';
 import type { CompromisedVersion } from '@/query/discover';
 import type { VerifyRemediationResult, EvidenceEntry } from '@/query/actions';
 import type { Stage } from './Console';
@@ -15,7 +15,11 @@ function ServiceRow({
   onSelect: (entry: EvidenceEntry) => void;
 }) {
   const colorVar =
-    tone === 'cleared' ? 'var(--color-cleared)' : tone === 'still-reachable' ? 'var(--color-exposed)' : 'var(--color-ink)';
+    tone === 'cleared'
+      ? 'var(--color-cleared)'
+      : tone === 'still-reachable'
+        ? 'var(--color-exposed)'
+        : 'var(--color-abstain)';
   return (
     <button
       onClick={() => onSelect(entry)}
@@ -60,7 +64,7 @@ export function VerdictStage({
 
   return (
     <div>
-      <header className="mb-6">
+      <header className="mb-4">
         <div className="text-xs font-semibold tracking-wide text-[var(--color-ink-faint)] uppercase">
           Selected incident
         </div>
@@ -68,6 +72,19 @@ export function VerdictStage({
           {incident.packageName}@{incident.version}
         </h1>
       </header>
+
+      {!isRemediated && (
+        <div className="mb-6 flex items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-1)] px-4 py-3 text-xs text-[var(--color-ink-dim)]">
+          <Info size={14} className="mt-0.5 shrink-0 text-[var(--color-ink-faint)]" />
+          <span>
+            <strong className="text-[var(--color-ink)]">EXPOSED</strong> means this service&rsquo;s resolved
+            dependency chain reaches the compromised version — this is ordinary blast radius, the thing every
+            scanner computes. <strong className="text-[var(--color-ink)]">Run remediation</strong> removes the
+            declared dependency and re-checks. It does <em>not</em> touch anything already written to disk — that
+            gets checked separately, below.
+          </span>
+        </div>
+      )}
 
       {isRemediated ? (
         <>
@@ -82,8 +99,8 @@ export function VerdictStage({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <section className="rounded border border-[var(--color-cleared)]/30 bg-[var(--color-cleared-dim)] p-4">
+          <div className="grid grid-cols-[1fr_1.3fr] gap-4">
+            <section className="rounded border border-[var(--color-cleared)]/25 bg-[var(--color-cleared-dim)] p-4">
               <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-cleared)]">
                 <ShieldCheck size={16} /> Declared dependencies — CLEAR
               </div>
@@ -103,12 +120,16 @@ export function VerdictStage({
               </div>
             </section>
 
-            <section className="rounded border border-[var(--color-exposed)]/30 bg-[var(--color-exposed-dim)] p-4">
-              <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-[var(--color-exposed)]">
-                <FileWarning size={16} /> Persistence — STILL REACHABLE
+            <section className="rounded-lg border-2 border-[var(--color-exposed)] bg-[var(--color-exposed-dim)] p-5 shadow-[0_0_0_1px_var(--color-exposed),0_8px_24px_-8px_var(--color-exposed)]">
+              <div className="mb-1 text-[10px] font-bold tracking-widest text-[var(--color-exposed)] uppercase">
+                Survived remediation — unexpected
               </div>
-              <p className="mb-3 text-xs text-[var(--color-ink-dim)]">
-                Survived remediation via a foothold `npm uninstall` never touched.
+              <div className="mb-3 flex items-center gap-2 text-base font-bold text-[var(--color-exposed)]">
+                <FileWarning size={20} /> Persistence — STILL REACHABLE
+              </div>
+              <p className="mb-3 text-xs text-[var(--color-ink)]">
+                <code className="font-data">npm uninstall</code> reports clean. These services are still reachable
+                through a foothold it never touched — this is the difference every other tool misses.
               </p>
               <div className="flex flex-col gap-2">
                 {(result!.stillReachable ?? []).map((entry) => (
@@ -127,7 +148,7 @@ export function VerdictStage({
         </>
       ) : (
         <>
-          <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--color-exposed)]">
+          <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--color-abstain)]">
             <ShieldAlert size={16} /> EXPOSED — {preExposure.length} service{preExposure.length === 1 ? '' : 's'}{' '}
             reachable
           </div>

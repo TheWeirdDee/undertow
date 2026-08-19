@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import type { CompromisedVersion } from '@/query/discover';
 import type { VerifyRemediationResult, EvidenceEntry } from '@/query/actions';
 import { IncidentPicker } from './IncidentPicker';
@@ -11,7 +12,11 @@ import { SecondaryTabs } from './SecondaryTabs';
 export type Stage = 'idle' | 'loading' | 'ready' | 'remediating' | 'remediated' | 'error';
 
 export function Console() {
+  const searchParams = useSearchParams();
+  const requestedPackage = searchParams.get('incident');
+
   const [incidents, setIncidents] = useState<CompromisedVersion[]>([]);
+  const [incidentWindow, setIncidentWindow] = useState<{ start: string; end: string } | null>(null);
   const [selected, setSelected] = useState<CompromisedVersion | null>(null);
   const [stage, setStage] = useState<Stage>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -22,11 +27,20 @@ export function Console() {
   useEffect(() => {
     fetch('/api/incidents')
       .then((r) => r.json())
-      .then((data: { incidents: CompromisedVersion[] }) => {
+      .then((data: { incidents: CompromisedVersion[]; incidentWindow?: { start: string; end: string } }) => {
         setIncidents(data.incidents);
-        if (data.incidents.length > 0) setSelected(data.incidents[0]!);
+        if (data.incidentWindow) setIncidentWindow(data.incidentWindow);
+        // A stranger following the landing page's CTA must never land on a
+        // blank picker -- pre-select the requested incident (or the first
+        // one) so the screen is never ambiguous.
+        const match = requestedPackage
+          ? data.incidents.find((i) => i.packageName === requestedPackage)
+          : undefined;
+        if (match) setSelected(match);
+        else if (data.incidents.length > 0) setSelected(data.incidents[0]!);
       })
       .catch((err: unknown) => setErrorMessage(String(err)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadExposure = useCallback((incident: CompromisedVersion) => {
@@ -41,7 +55,11 @@ export function Console() {
           setStage('error');
           return;
         }
-        setPreExposure(data.exposedServices ?? []);
+        const exposed = data.exposedServices ?? [];
+        setPreExposure(exposed);
+        // Same reasoning: the evidence rail is never empty on load -- the
+        // first exposed service's path is pre-selected automatically.
+        if (exposed.length > 0) setSelectedEvidence(exposed[0]!);
         setStage('ready');
       })
       .catch((err: unknown) => {
@@ -65,6 +83,11 @@ export function Console() {
           return;
         }
         setResult(data);
+        // Keep the evidence rail populated through the transition -- point
+        // it at a still-reachable service if there is one, since that's the
+        // claim a viewer will want to check first.
+        const firstStillReachable = data.stillReachable?.[0];
+        if (firstStillReachable) setSelectedEvidence(firstStillReachable);
         setStage('remediated');
       })
       .catch((err: unknown) => {
@@ -76,7 +99,12 @@ export function Console() {
   return (
     <div className="grid h-dvh grid-cols-[260px_1fr_320px] gap-px bg-[var(--color-border)]">
       <aside className="overflow-y-auto bg-[var(--color-surface-1)] p-4">
-        <IncidentPicker incidents={incidents} selected={selected} onSelect={setSelected} />
+        <IncidentPicker
+          incidents={incidents}
+          incidentWindow={incidentWindow}
+          selected={selected}
+          onSelect={setSelected}
+        />
       </aside>
 
       <main className="overflow-y-auto bg-[var(--color-surface-0)] p-8">

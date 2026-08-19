@@ -3,12 +3,18 @@
 import { PackageX } from 'lucide-react';
 import type { CompromisedVersion } from '@/query/discover';
 
+function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export function IncidentPicker({
   incidents,
+  incidentWindow,
   selected,
   onSelect,
 }: {
   incidents: CompromisedVersion[];
+  incidentWindow: { start: string; end: string } | null;
   selected: CompromisedVersion | null;
   onSelect: (incident: CompromisedVersion) => void;
 }) {
@@ -40,7 +46,13 @@ export function IncidentPicker({
                   </span>
                 </div>
                 <div className="mt-1 text-xs text-[var(--color-ink-dim)]">
-                  published {new Date(incident.publishedAt).toISOString().slice(0, 10)}
+                  {incidentWindow ? (
+                    <>
+                      active {formatDate(incidentWindow.start)} – {formatDate(incidentWindow.end)}
+                    </>
+                  ) : (
+                    'loading incident window…'
+                  )}
                 </div>
               </button>
             </li>
