@@ -24,8 +24,10 @@ Confirmed reproducible end to end: 4 services declared-exposed, all 4 clear on r
 
 ## What you'll see
 
-- **`/`** — a landing page: the one-line pitch, the money shot as a static before/after, one button ("See it on a live incident"), and a three-step "how to read the console" strip. This is the whole orientation a stranger needs before clicking through.
+- **`/`** — the landing page: sticky navbar, an animated hero with the money shot as a live before/after banner, a three-step "how to read the console" strip, an "under the hood" technical section, an FAQ preview, and a footer sitemap. This is the whole orientation a stranger needs before clicking through.
 - **`/console`** — the verdict console. The CTA lands you here with the seeded incident (`color-name@1.1.4`) and its first exposed service already selected, so the screen is never blank or ambiguous. From here: the left rail picks the incident (shows the *incident window*, not the package's real npm publish date — an old real package can be the vector, the incident is a separate, explicit window); the center stage shows who's exposed and, on remediation, splits into the green "declared dependencies — clear" panel and a visually heavier red "persistence — still reachable" panel (the one nothing else computes); the right rail shows the exact graph traversal behind whichever service is selected.
+- **`/docs`** — the technical reference: data model, the two core `MSpaths` queries, the other four brief questions, and the six real engine gotchas found while building against HydraDB v0.1.1, with links out to the full build spec and query cookbook.
+- **`/faq`** — ten real questions a judge or a stranger would actually ask (what this is, why remediation alone doesn't fix it, why not a vector index, whether it forks HydraDB, how to run it).
 
 ## ★ How HydraDB is used (and what Undertow loses without it)
 
