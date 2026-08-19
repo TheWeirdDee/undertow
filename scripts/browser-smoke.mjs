@@ -32,15 +32,31 @@ async function main() {
   await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
   const headline = await page.locator('h1').first().textContent();
   console.log('Landing headline:', headline?.trim());
+  const navLinks = await page.locator('header nav a').count();
+  console.log('Navbar links found:', navLinks);
   const moneyShotStatic = await page.locator('text=/still reachable/').first().textContent();
   console.log('Landing static money-shot line:', moneyShotStatic?.trim());
   const howToSteps = await page.locator('ol li').count();
   console.log('Landing "how to read" steps found:', howToSteps);
+  const footerLinks = await page.locator('footer a').count();
+  console.log('Footer links found:', footerLinks);
   await page.screenshot({ path: join(SCREENSHOT_DIR, '00-landing.png'), fullPage: true });
 
-  // ---------- CTA -> console, pre-selected ----------
+  // ---------- FAQ and docs pages ----------
+  await page.goto(`${BASE_URL}/faq`, { waitUntil: 'networkidle' });
+  const faqCount = await page.locator('details').count();
+  console.log('FAQ entries found:', faqCount);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, '00b-faq.png'), fullPage: true });
+
+  await page.goto(`${BASE_URL}/docs`, { waitUntil: 'networkidle' });
+  const docsSections = await page.locator('main section').count();
+  console.log('Docs sections found:', docsSections);
+  await page.screenshot({ path: join(SCREENSHOT_DIR, '00c-docs.png'), fullPage: true });
+
+  // ---------- back to landing, CTA -> console, pre-selected ----------
+  await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle' });
   const t0 = Date.now();
-  await page.locator('a:has-text("See it on a live incident")').click();
+  await page.locator('a:has-text("See it on a live incident")').first().click();
   await page.waitForURL(/\/console/);
   await page.waitForSelector('text=/EXPOSED —/', { timeout: 30000 });
   console.log(`CTA -> console rendered after ${Date.now() - t0}ms`);
