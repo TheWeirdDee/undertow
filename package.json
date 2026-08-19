@@ -1,0 +1,44 @@
+{
+  "name": "undertow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Supply-chain blast-radius and remediation-verification engine on HydraDB.",
+  "scripts": {
+    "verify:id": "tsx src/lib/id.selftest.ts",
+    "ingest": "tsx src/ingest/ingest.ts",
+    "phase3": "tsx src/query/run-phase3.ts",
+    "phase4": "tsx src/query/run-phase4.ts",
+    "mcp:stdio": "tsx src/mcp/stdio.ts",
+    "mcp:http": "tsx src/mcp/http.ts",
+    "dev": "next dev --webpack",
+    "build": "next build --webpack",
+    "start": "next start",
+    "smoke:browser": "node scripts/browser-smoke.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@tailwindcss/postcss": "^4.3.3",
+    "express": "^5.2.1",
+    "lucide-react": "^1.33.0",
+    "neo4j-driver": "^5.28.0",
+    "next": "^16.2.12",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "semver": "^7.6.3",
+    "server-only": "^0.0.1",
+    "tailwindcss": "^4.3.3",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@types/semver": "^7.5.8",
+    "playwright": "^1.62.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

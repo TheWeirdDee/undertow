@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.claude/
+.env
+*.log
+hydradb-data/
+data/npm-cache/
+.next/
+tsconfig.tsbuildinfo
+
+# Working docs kept locally, not published -- README.md and the master PRD
+# are the tracked project docs.
+02_UNDERTOW_TECHNICAL_ARCHITECTURE.md
+03_UNDERTOW_FRONTEND_DESIGN_PRD.md
+04_UNDERTOW_BUILD_PHASES.md
+05_UNDERTOW_QUERY_COOKBOOK.md
+UNDERTOW_BUILD_SPEC.md
+UNDERTOW_DEMO_SCRIPT.md
+UNDERTOW_SUBMISSION_FORM.md
