@@ -65,6 +65,53 @@ export async function exposedServices(
 }
 
 /**
+ * At-scale blast radius: every real package version in the ingested
+ * ecosystem slice against the compromised version(s), as ONE set-to-set
+ * `algo.MSpaths` call -- N sources to M targets compiled into a single
+ * engine step, not N separate traversals. This is the same primitive as
+ * `exposedServices` (q1), just with `sourceValues` widened from the 5
+ * synthetic services to every real `Version` node this ingest pulled from
+ * npm, which is the actual "transitive reverse-dependency closure over an
+ * ecosystem graph" the brief describes -- q1's forward Service->Version walk
+ * and this call are symmetric: a node has a path to the compromised version
+ * here exactly when the compromised version has a path back to it via q2's
+ * reverse walk, just proven as one bulk call instead of one SSpaths call per
+ * node.
+ */
+export async function ecosystemBlastRadius(
+  session: Session,
+  sourceVersionKeys: string[],
+  compromisedVersionKeys: string[]
+): Promise<{ query: string; elapsedMs: number; exposedCount: number; results: ExposedService[] }> {
+  const query = `CALL algo.MSpaths({
+  sourceLabel: 'Version', sourceProperty: 'key',
+  sourceValues: ${inlineKeyList(sourceVersionKeys)},
+  targetLabel: 'Version', targetProperty: 'key',
+  targetValues: ${inlineKeyList(compromisedVersionKeys)},
+  relTypes: ['DEPENDS_ON'],
+  relDirection: 'outgoing',
+  maxLen: 8, pathCount: 1, resultLimit: ${sourceVersionKeys.length}
+}) YIELD path RETURN path`;
+
+  const t0 = Date.now();
+  const r = await runQuery(session, query);
+  const elapsedMs = Date.now() - t0;
+
+  const results = r.records.map((rec) => {
+    const path = rec.get('path');
+    const summary = summarizePath(path);
+    const lastHop = summary.hops[summary.hops.length - 1]!;
+    return {
+      serviceName: summary.hops[0]!.properties.package_name as string,
+      serviceKey: summary.hops[0]!.properties.key as string,
+      targetVersionKey: lastHop.properties.key as string,
+      path: summary,
+    };
+  });
+  return { query, elapsedMs, exposedCount: results.length, results };
+}
+
+/**
  * q2 -- downstream reverse-dependency closure of the introducing version.
  *
  * Two things confirmed live and not obvious from the docs:
@@ -220,4 +267,45 @@ export function filterRemediated(
 ): ExposedService[] {
   const remediatedSet = new Set(remediated.map((r) => `${r.serviceKey}::${r.versionKey}`));
   return exposed.filter((e) => !remediatedSet.has(`${e.serviceKey}::${e.targetVersionKey}`));
+}
+
+export interface GraphScale {
+  packages: number;
+  versions: number;
+  dependsOnEdges: number;
+}
+
+let scaleCache: { value: GraphScale; expiresAt: number } | null = null;
+const SCALE_CACHE_TTL_MS = 30_000;
+
+/**
+ * The size of the substrate the q1 `algo.MSpaths` call above actually
+ * traverses -- real counts off the live graph, not a fabricated headline
+ * number. `count(n)`/`count(r)` are not supported by this engine's Cypher
+ * subset (confirmed live: "RETURN currently supports <binding>.<property> or
+ * count(*)"), so every count here uses `count(*)`.
+ *
+ * Cached for `SCALE_CACHE_TTL_MS`: these three extra sequential queries were
+ * adding real, measured seconds to every blast-radius/verify-remediation
+ * call once the graph grew past the toy dataset (each `session.run()` can
+ * hit this engine's known-flaky handshake and pay its retry backoff --
+ * confirmed live, see `bolt-client.ts`). The ingest is a one-shot batch job,
+ * not a live write path the console ever triggers, so these counts are safe
+ * to serve stale for a short window rather than recomputed on every click.
+ */
+export async function graphScale(session: Session): Promise<GraphScale> {
+  if (scaleCache && scaleCache.expiresAt > Date.now()) return scaleCache.value;
+
+  // Sequential, not Promise.all -- a single Session does not multiplex
+  // concurrent session.run() calls safely against this engine.
+  const pkg = await runQuery(session, `MATCH (n:Package) RETURN count(*) AS c`);
+  const ver = await runQuery(session, `MATCH (n:Version) RETURN count(*) AS c`);
+  const dep = await runQuery(session, `MATCH ()-[r:DEPENDS_ON]->() RETURN count(*) AS c`);
+  const value: GraphScale = {
+    packages: pkg.records[0]!.get('c').toNumber(),
+    versions: ver.records[0]!.get('c').toNumber(),
+    dependsOnEdges: dep.records[0]!.get('c').toNumber(),
+  };
+  scaleCache = { value, expiresAt: Date.now() + SCALE_CACHE_TTL_MS };
+  return value;
 }

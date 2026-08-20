@@ -18,8 +18,9 @@ loadEnvFile();
 
 import { connectWithRetry, boltOptionsFromEnv } from '../lib/bolt-client.js';
 import { naturalKeys, naturalKeyId } from '../lib/id.js';
-import { NPM_SEEDS, fetchNpmSlice } from './npm-fetch.js';
+import { NPM_SEEDS, ECOSYSTEM_SEEDS, fetchNpmSlice } from './npm-fetch.js';
 import { buildSyntheticLayer, INCIDENT_WINDOW } from './synthetic.js';
+import { ecosystemBlastRadius, graphScale } from '../query/queries.js';
 import type { PackageNode, VersionNode, ServiceNode, MaintainerNode, InfraNode, LocationNode } from './types.js';
 import {
   writeDependsOn,
@@ -35,6 +36,46 @@ import {
 
 const COMPROMISED_PACKAGE_NAME = 'color-name';
 
+/**
+ * Measured live against this HydraDB container (single-container, no
+ * replicas): sustained write throughput plateaus around ~20 writes/sec
+ * regardless of client concurrency (18.7 w/s at 20-way parallel sessions,
+ * 20.7 at 50-way, 21.6 at 100-way -- the engine's own write path is the
+ * ceiling, not the client). But a *sustained* batch of thousands of writes
+ * at 24-way concurrency hit a different real failure: a query far enough
+ * back in the server-side queue can wait past this engine's ~30s hard
+ * per-query timeout before it even starts (confirmed live -- see
+ * bolt-client.ts's `isQueryTimeoutError`). Since concurrency past a modest
+ * level buys no real throughput anyway, 8 keeps the queue shallow enough to
+ * avoid that without giving up meaningful speed.
+ */
+const WRITE_CONCURRENCY = 8;
+
+/** Runs a batch of independent MERGE writes across a small pool of sessions
+ * instead of one write at a time on a single session -- ~1.6x the sequential
+ * throughput at this engine's measured ceiling (see WRITE_CONCURRENCY). */
+async function writeConcurrently<T>(
+  driver: import('neo4j-driver').Driver,
+  database: string,
+  items: T[],
+  writeOne: (session: import('neo4j-driver').Session, item: T) => Promise<void>
+): Promise<void> {
+  let next = 0;
+  async function worker(): Promise<void> {
+    const session = driver.session({ database });
+    try {
+      while (true) {
+        const i = next++;
+        if (i >= items.length) return;
+        await writeOne(session, items[i]!);
+      }
+    } finally {
+      await session.close();
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(WRITE_CONCURRENCY, items.length) }, () => worker()));
+}
+
 async function main(): Promise<void> {
   console.log('=== Undertow ingest: fetching real npm slice ===');
   const real = await fetchNpmSlice(NPM_SEEDS, 3);
@@ -42,6 +83,20 @@ async function main(): Promise<void> {
     `Fetched ${real.packages.size} real packages, ${real.versions.size} real versions, ` +
       `${real.dependsOn.length} DEPENDS_ON edges, ${real.maintains.length} MAINTAINS edges, ` +
       `${real.published.length} PUBLISHED edges`
+  );
+
+  // Ecosystem-breadth slice: additive, at-scale proof layer. Direct
+  // dependencies only (maxDepth 1), resilient to individual package fetch
+  // failures (skip + warn, see npm-fetch.ts's `resilient` option) since
+  // ECOSYSTEM_SEEDS is ~150 real package names and some may 404/be renamed/
+  // be scoped oddly. Completely separate fetchNpmSlice() call from `real`
+  // above -- never touches NPM_SEEDS, chalk@4.1.2, or debug@4.3.4.
+  console.log('\n=== Undertow ingest: fetching ecosystem-breadth npm slice (additive, resilient) ===');
+  const ecosystem = await fetchNpmSlice(ECOSYSTEM_SEEDS, 1, { resilient: true });
+  console.log(
+    `Fetched ${ecosystem.packages.size} ecosystem packages, ${ecosystem.versions.size} ecosystem versions, ` +
+      `${ecosystem.dependsOn.length} DEPENDS_ON edges, ${ecosystem.maintains.length} MAINTAINS edges, ` +
+      `${ecosystem.published.length} PUBLISHED edges`
   );
 
   const chalkVersionKey = naturalKeys.version('npm', 'chalk', '4.1.2');
@@ -90,15 +145,21 @@ async function main(): Promise<void> {
   );
 
   // -- Assemble lookups the writer needs (natural key -> node) --
-  const packages: Map<string, PackageNode> = new Map(real.packages);
+  // Ecosystem packages/versions are merged in alongside the real npm slice --
+  // same natural-key scheme, so any package/version both slices happen to
+  // reach (e.g. many ecosystem seeds directly depend on chalk) just converges
+  // on the same Map entry rather than colliding.
+  const packages: Map<string, PackageNode> = new Map([...real.packages, ...ecosystem.packages]);
   packages.set(synthetic.typosquatPackage.naturalKey, synthetic.typosquatPackage);
-  const versions: Map<string, VersionNode> = new Map(real.versions);
+  const versions: Map<string, VersionNode> = new Map([...real.versions, ...ecosystem.versions]);
   const services: Map<string, ServiceNode> = new Map(synthetic.services.map((s) => [s.naturalKey, s]));
   // Maintainer nodes aren't in the fetch result directly -- rebuild the map
   // from every MAINTAINS/PUBLISHED edge's maintainerKey (handle recovered
   // from the natural key, which npm-fetch.ts builds as `mnt:{handle}`).
+  // Includes the ecosystem slice's edges too, since its MAINTAINS/PUBLISHED
+  // edges reference the same maintainer natural-key scheme.
   const maintainers: Map<string, MaintainerNode> = new Map();
-  for (const e of [...real.maintains, ...real.published]) {
+  for (const e of [...real.maintains, ...real.published, ...ecosystem.maintains, ...ecosystem.published]) {
     if (!maintainers.has(e.maintainerKey)) {
       const handle = e.maintainerKey.startsWith('mnt:') ? e.maintainerKey.slice(4) : e.maintainerKey;
       maintainers.set(e.maintainerKey, { naturalKey: e.maintainerKey, handle });
@@ -116,21 +177,36 @@ async function main(): Promise<void> {
   const session = driver.session({ database: process.env.HYDRADB_DATABASE ?? 'default' });
 
   try {
-    console.log('\n=== Writing graph (MERGE-only, one edge shape per statement) ===');
+    console.log('\n=== Writing graph (MERGE-only, one edge shape per statement, concurrent) ===');
     let written = 0;
 
-    for (const e of real.dependsOn) {
-      await writeDependsOn(session, lookups, e.fromVersionKey, e.toVersionKey);
-      written++;
-    }
-    for (const e of real.maintains) {
-      await writeMaintains(session, lookups, e.maintainerKey, e.packageKey);
-      written++;
-    }
-    for (const e of real.published) {
-      await writePublished(session, lookups, e.maintainerKey, e.versionKey);
-      written++;
-    }
+    // Real npm slice (pinned demo chain) + ecosystem-breadth slice, same edge
+    // shapes, written concurrently across a small session pool -- see
+    // WRITE_CONCURRENCY. Independent MERGE writes, so write order doesn't
+    // affect the result; only wall-clock time.
+    const allDependsOn = [...real.dependsOn, ...ecosystem.dependsOn];
+    const allMaintains = [...real.maintains, ...ecosystem.maintains];
+    const allPublished = [...real.published, ...ecosystem.published];
+
+    const database = process.env.HYDRADB_DATABASE ?? 'default';
+    const writeT0 = Date.now();
+    await writeConcurrently(driver, database, allDependsOn, (s, e) =>
+      writeDependsOn(s, lookups, e.fromVersionKey, e.toVersionKey)
+    );
+    await writeConcurrently(driver, database, allMaintains, (s, e) =>
+      writeMaintains(s, lookups, e.maintainerKey, e.packageKey)
+    );
+    await writeConcurrently(driver, database, allPublished, (s, e) =>
+      writePublished(s, lookups, e.maintainerKey, e.versionKey)
+    );
+    written += allDependsOn.length + allMaintains.length + allPublished.length;
+    const writeElapsedMs = Date.now() - writeT0;
+    console.log(
+      `Wrote ${allDependsOn.length + allMaintains.length + allPublished.length} real-data edges in ` +
+        `${(writeElapsedMs / 1000).toFixed(1)}s (${WRITE_CONCURRENCY}-way concurrent, ` +
+        `${((allDependsOn.length + allMaintains.length + allPublished.length) / (writeElapsedMs / 1000)).toFixed(1)} writes/sec)`
+    );
+
     for (const e of synthetic.resolvedTo) {
       await writeResolvedTo(session, lookups, e.serviceKey, e.versionKey, e.validFrom, e.validTo);
       written++;
@@ -232,6 +308,32 @@ async function main(): Promise<void> {
         'Temporal split is not real: need at least one chalk-resolving service inside ' +
           'INCIDENT_WINDOW and at least one outside it, or q3 is decorative.'
       );
+    }
+
+    // -- At-scale proof: the whole ingested ecosystem slice (real + breadth,
+    // every Version node this run wrote) against the compromised version, as
+    // ONE algo.MSpaths set-to-set call. This is "what Undertow loses without
+    // HydraDB" made concrete -- a number, not a sentence.
+    console.log('\n=== At-scale blast radius (one set-to-set algo.MSpaths call) ===');
+    const scale = await graphScale(session);
+    console.log(`Graph scale: ${JSON.stringify(scale)}`);
+    // `versions.keys()` are natural keys (e.g. "npm:ora:9.4.1") -- MSpaths
+    // matches against the derived `key` property (naturalKeyId(...).key,
+    // the same string every write hydrated onto the node), never the raw
+    // natural key. Confirmed live: passing natural keys here silently
+    // matched nothing (0 results) even though 9 real packages (ora, ava,
+    // gatsby, ts-loader, cypress, boxen, parcel, npm-run-all, concurrently)
+    // do have a direct DEPENDS_ON edge onto chalk@4.1.2 -- same id/key
+    // distinction src/lib/id.ts exists for, just missed at this call site.
+    const allVersionKeys = [...versions.keys()].map((nk) => naturalKeyId(nk).key);
+    const atScale = await ecosystemBlastRadius(session, allVersionKeys, [naturalKeyId(compromisedVersionKey).key]);
+    console.log(
+      `Ran algo.MSpaths with ${allVersionKeys.length} source Version nodes, 1 target, ` +
+        `in ${atScale.elapsedMs}ms, one round trip -- ${atScale.exposedCount} real package(s) have a ` +
+        `DEPENDS_ON path to ${compromisedVersionEntry.packageName}@${compromisedVersionEntry.version}:`
+    );
+    for (const r of atScale.results) {
+      console.log(`  ${r.serviceName} (${r.path.hops.length - 1} hop${r.path.hops.length - 1 === 1 ? '' : 's'})`);
     }
   } finally {
     await session.close();

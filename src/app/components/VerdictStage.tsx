@@ -3,7 +3,9 @@
 import { ShieldAlert, ShieldCheck, FileWarning, Loader2, Info } from 'lucide-react';
 import type { CompromisedVersion } from '@/query/discover';
 import type { VerifyRemediationResult, EvidenceEntry } from '@/query/actions';
+import type { GraphScale } from '@/query/queries';
 import type { Stage } from './Console';
+import { ScaleBar } from './ScaleBar';
 
 function ServiceRow({
   entry,
@@ -40,6 +42,8 @@ export function VerdictStage({
   result,
   onRemediate,
   onSelectEvidence,
+  graphScale,
+  msPathsLatencyMs,
 }: {
   incident: CompromisedVersion | null;
   stage: Stage;
@@ -47,6 +51,8 @@ export function VerdictStage({
   result: VerifyRemediationResult | null;
   onRemediate: () => void;
   onSelectEvidence: (entry: EvidenceEntry) => void;
+  graphScale: GraphScale | null;
+  msPathsLatencyMs: number | null;
 }) {
   if (!incident) {
     return <p className="text-sm text-[var(--color-ink-faint)]">Select an incident to begin.</p>;
@@ -72,6 +78,8 @@ export function VerdictStage({
           {incident.packageName}@{incident.version}
         </h1>
       </header>
+
+      <ScaleBar scale={graphScale} latencyMs={msPathsLatencyMs} />
 
       {!isRemediated && (
         <div className="mb-6 flex items-start gap-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-1)] px-4 py-3 text-xs text-[var(--color-ink-dim)]">

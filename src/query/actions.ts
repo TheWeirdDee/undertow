@@ -23,8 +23,10 @@ import {
   filterRemediated,
   maintainerRing as maintainerRingQuery,
   typosquatsNear,
+  graphScale,
   type RemediatedPair,
   type ExposedService,
+  type GraphScale,
 } from './queries.js';
 import { formatPathSummary, type PathSummary } from './path-utils.js';
 import { INCIDENT_WINDOW } from '../ingest/synthetic.js';
@@ -57,6 +59,11 @@ export interface BlastRadiusResult {
    * of `src/ingest/*` the way `tsx`'s Node loader does; this keeps that
    * server-only module out of the client bundle entirely. */
   incidentWindow?: { start: string; end: string };
+  /** Real counts off the live graph plus the measured wall-clock time of the
+   * one `algo.MSpaths` call below -- the on-screen answer to "why HydraDB
+   * and not Postgres," never a placeholder. */
+  graphScale?: GraphScale;
+  msPathsLatencyMs?: number;
 }
 
 export async function getBlastRadius(session: Session, packageName?: string): Promise<BlastRadiusResult> {
@@ -70,7 +77,10 @@ export async function getBlastRadius(session: Session, packageName?: string): Pr
   const services = await findAllServices(session);
   const serviceKeys = services.map((s) => s.key);
 
+  const msPathsStart = performance.now();
   const exposed = await exposedServices(session, serviceKeys, compromisedKeys);
+  const msPathsLatencyMs = performance.now() - msPathsStart;
+  const scale = await graphScale(session);
 
   const compromisedPackageName = compromised[0]!.packageName;
   const maintainers = await findMaintainersOfPackage(session, compromisedPackageName);
@@ -99,6 +109,8 @@ export async function getBlastRadius(session: Session, packageName?: string): Pr
     ring: { maintainers: maintainers.map((m) => m.handle), packages: [...ringPackages] },
     typosquats: typosquatNames,
     incidentWindow: { start: INCIDENT_WINDOW.start, end: INCIDENT_WINDOW.end },
+    graphScale: scale,
+    msPathsLatencyMs: Math.round(msPathsLatencyMs),
   };
 }
 
@@ -111,6 +123,8 @@ export interface VerifyRemediationResult {
   stillReachable?: EvidenceEntry[];
   persistenceUnchangedByRemediation?: boolean;
   note?: string;
+  graphScale?: GraphScale;
+  msPathsLatencyMs?: number;
 }
 
 export async function getVerifyRemediation(session: Session): Promise<VerifyRemediationResult> {
@@ -130,9 +144,12 @@ export async function getVerifyRemediation(session: Session): Promise<VerifyReme
     versionKey: r.targetVersionKey,
   }));
 
+  const msPathsStart = performance.now();
   const afterRaw = await exposedServices(session, serviceKeys, compromisedKeys, { strong: true });
+  const msPathsLatencyMs = performance.now() - msPathsStart;
   const exposedAfter = filterRemediated(afterRaw.results, remediated);
   const persistenceAfter = await persistenceReachability(session, serviceKeys, compromisedKeys);
+  const scale = await graphScale(session);
 
   const wasExposedNames = new Set(before.results.map((r) => r.serviceName));
   const exposedAfterNames = new Set(exposedAfter.map((r) => r.serviceName));
@@ -151,6 +168,8 @@ export async function getVerifyRemediation(session: Session): Promise<VerifyReme
       'Remediation modeled as a client-side (service, version) filter, not a graph mutation -- keeps the seed ' +
       'graph a clean, re-runnable audit record. Targeted DELETE on a relationship is confirmed to work cleanly ' +
       'on this engine (verified via before/after read-back) and remains an option; this deliberately does not use it.',
+    graphScale: scale,
+    msPathsLatencyMs: Math.round(msPathsLatencyMs),
   };
 }
 

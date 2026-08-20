@@ -38,6 +38,24 @@ function isFlakyHandshakeError(error: unknown): boolean {
 }
 
 /**
+ * Confirmed live during a ~24-way concurrent write batch (ecosystem-scale
+ * ingest, thousands of MERGE writes): this engine has a hard ~30s per-query
+ * timeout (`client_query_runtime exceeded query timeout after 29999 ms`).
+ * Sustained write throughput plateaus around ~20 writes/sec regardless of
+ * client concurrency (measured: 18.7 w/s at 20-way, 20.7 at 50-way, 21.6 at
+ * 100-way parallel sessions) -- past a fairly low concurrency, extra
+ * concurrent writers don't add real throughput, they just queue deeper
+ * server-side, and a query far enough back in that queue can wait long
+ * enough to hit the timeout before it ever starts executing. Retrying it is
+ * legitimate (the write never applied), unlike a query that's slow because
+ * of its own complexity.
+ */
+function isQueryTimeoutError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('exceeded query timeout');
+}
+
+/**
  * `session.run()` with the same bounded retry as `connectWithRetry`, for the
  * same reason but a different failure point: a `Session` doesn't hold one
  * connection for its whole lifetime -- a plain (non-transactional) `run()`
@@ -62,7 +80,8 @@ export async function runQuery(
       return txConfig ? await session.run(query, params, txConfig) : await session.run(query, params);
     } catch (error) {
       lastError = error;
-      if (!isFlakyHandshakeError(error) || attempt === maxAttempts) throw error;
+      const retriable = isFlakyHandshakeError(error) || isQueryTimeoutError(error);
+      if (!retriable || attempt === maxAttempts) throw error;
       await delay(200 * 2 ** (attempt - 1));
     }
   }

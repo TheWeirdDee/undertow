@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { CompromisedVersion } from '@/query/discover';
 import type { VerifyRemediationResult, EvidenceEntry } from '@/query/actions';
+import type { GraphScale } from '@/query/queries';
 import { IncidentPicker } from './IncidentPicker';
 import { VerdictStage } from './VerdictStage';
 import { EvidencePanel } from './EvidencePanel';
@@ -23,6 +24,8 @@ export function Console() {
   const [preExposure, setPreExposure] = useState<EvidenceEntry[]>([]);
   const [result, setResult] = useState<VerifyRemediationResult | null>(null);
   const [selectedEvidence, setSelectedEvidence] = useState<EvidenceEntry | null>(null);
+  const [graphScale, setGraphScale] = useState<GraphScale | null>(null);
+  const [msPathsLatencyMs, setMsPathsLatencyMs] = useState<number | null>(null);
 
   useEffect(() => {
     fetch('/api/incidents')
@@ -49,19 +52,28 @@ export function Console() {
     setSelectedEvidence(null);
     fetch(`/api/blast-radius?packageName=${encodeURIComponent(incident.packageName)}`)
       .then((r) => r.json())
-      .then((data: { exposedServices?: EvidenceEntry[]; error?: string }) => {
-        if (data.error) {
-          setErrorMessage(data.error);
-          setStage('error');
-          return;
+      .then(
+        (data: {
+          exposedServices?: EvidenceEntry[];
+          error?: string;
+          graphScale?: GraphScale;
+          msPathsLatencyMs?: number;
+        }) => {
+          if (data.error) {
+            setErrorMessage(data.error);
+            setStage('error');
+            return;
+          }
+          const exposed = data.exposedServices ?? [];
+          setPreExposure(exposed);
+          if (data.graphScale) setGraphScale(data.graphScale);
+          if (data.msPathsLatencyMs !== undefined) setMsPathsLatencyMs(data.msPathsLatencyMs);
+          // Same reasoning: the evidence rail is never empty on load -- the
+          // first exposed service's path is pre-selected automatically.
+          if (exposed.length > 0) setSelectedEvidence(exposed[0]!);
+          setStage('ready');
         }
-        const exposed = data.exposedServices ?? [];
-        setPreExposure(exposed);
-        // Same reasoning: the evidence rail is never empty on load -- the
-        // first exposed service's path is pre-selected automatically.
-        if (exposed.length > 0) setSelectedEvidence(exposed[0]!);
-        setStage('ready');
-      })
+      )
       .catch((err: unknown) => {
         setErrorMessage(String(err));
         setStage('error');
@@ -83,6 +95,8 @@ export function Console() {
           return;
         }
         setResult(data);
+        if (data.graphScale) setGraphScale(data.graphScale);
+        if (data.msPathsLatencyMs !== undefined) setMsPathsLatencyMs(data.msPathsLatencyMs);
         // Keep the evidence rail populated through the transition -- point
         // it at a still-reachable service if there is one, since that's the
         // claim a viewer will want to check first.
@@ -120,6 +134,8 @@ export function Console() {
           result={result}
           onRemediate={remediate}
           onSelectEvidence={setSelectedEvidence}
+          graphScale={graphScale}
+          msPathsLatencyMs={msPathsLatencyMs}
         />
         {selected && (
           <div className="mt-10">

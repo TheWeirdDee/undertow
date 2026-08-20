@@ -20,6 +20,7 @@
 
 import type { Session } from 'neo4j-driver';
 import neo4j from 'neo4j-driver';
+import { runQuery } from '../lib/bolt-client.js';
 import { naturalKeyId } from '../lib/id.js';
 import type {
   PackageNode,
@@ -85,7 +86,7 @@ export interface WriterLookups {
 }
 
 async function run(session: Session, query: string, params: Record<string, unknown>): Promise<void> {
-  await session.run(query, params);
+  await runQuery(session, query, params);
 }
 
 export async function writeDependsOn(

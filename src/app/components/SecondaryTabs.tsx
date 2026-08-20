@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Fingerprint, Radar, Clock, Filter } from 'lucide-react';
+import { Fingerprint, Radar, Clock, Filter, ChevronRight, Layers } from 'lucide-react';
 import type { CompromisedVersion } from '@/query/discover';
 import type { MaintainerRingResult, TyposquatScanResult, EvidenceEntry } from '@/query/actions';
 
@@ -14,31 +14,59 @@ const TABS: { id: Tab; label: string; icon: typeof Fingerprint }[] = [
   { id: 'live-window', label: 'Live-window filter', icon: Filter },
 ];
 
+/**
+ * Corroborating evidence, not the headline -- collapsed by default so the
+ * verdict stage stays the screen's center of gravity. A viewer who wants the
+ * other four brief answers opens this deliberately; it never competes with
+ * the remediate transition for attention on first render.
+ */
 export function SecondaryTabs({ incident }: { incident: CompromisedVersion }) {
+  const [open, setOpen] = useState(false);
   const [active, setActive] = useState<Tab>('ring');
 
   return (
-    <div>
-      <div className="mb-4 flex gap-1 border-b border-[var(--color-border)]">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setActive(tab.id)}
-            className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs ${
-              active === tab.id
-                ? 'border-[var(--color-accent)] text-[var(--color-ink)]'
-                : 'border-transparent text-[var(--color-ink-faint)] hover:text-[var(--color-ink-dim)]'
-            }`}
-          >
-            <tab.icon size={13} /> {tab.label}
-          </button>
-        ))}
-      </div>
+    <div className="rounded border border-[var(--color-border)] bg-[var(--color-surface-1)]/40">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 px-4 py-3 text-left"
+      >
+        <ChevronRight
+          size={14}
+          className={`shrink-0 text-[var(--color-ink-faint)] transition-transform ${open ? 'rotate-90' : ''}`}
+        />
+        <Layers size={13} className="shrink-0 text-[var(--color-ink-faint)]" />
+        <span className="text-xs font-semibold tracking-wide text-[var(--color-ink-faint)] uppercase">
+          Supporting evidence
+        </span>
+        <span className="text-xs text-[var(--color-ink-faint)]">
+          — maintainer ring, typosquats, version timeline, live-window filter
+        </span>
+      </button>
 
-      {active === 'ring' && <RingTab />}
-      {active === 'typosquats' && <TyposquatsTab />}
-      {active === 'timeline' && <TimelineTab incident={incident} />}
-      {active === 'live-window' && <LiveWindowTab incident={incident} />}
+      {open && (
+        <div className="border-t border-[var(--color-border)] px-4 py-4">
+          <div className="mb-4 flex gap-1 border-b border-[var(--color-border)]">
+            {TABS.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActive(tab.id)}
+                className={`flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs ${
+                  active === tab.id
+                    ? 'border-[var(--color-accent)] text-[var(--color-ink)]'
+                    : 'border-transparent text-[var(--color-ink-faint)] hover:text-[var(--color-ink-dim)]'
+                }`}
+              >
+                <tab.icon size={13} /> {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {active === 'ring' && <RingTab />}
+          {active === 'typosquats' && <TyposquatsTab />}
+          {active === 'timeline' && <TimelineTab incident={incident} />}
+          {active === 'live-window' && <LiveWindowTab incident={incident} />}
+        </div>
+      )}
     </div>
   );
 }
