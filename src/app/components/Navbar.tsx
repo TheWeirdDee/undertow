@@ -9,7 +9,7 @@ const NAV_LINKS = [
 export function Navbar() {
   return (
     <header className="sticky top-0 z-20 border-b border-[var(--color-border)] bg-[var(--color-surface-0)]/85 backdrop-blur">
-      <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+      <div className="mx-auto grid max-w-5xl grid-cols-[1fr_auto_1fr] items-center px-6 py-4">
         <Link href="/" className="flex items-center gap-2 text-sm font-semibold text-[var(--color-ink)]">
           <Waves size={18} className="text-[var(--color-accent)]" />
           Undertow
@@ -33,13 +33,14 @@ export function Navbar() {
           >
             <Code size={15} /> GitHub
           </a>
-          <Link
-            href="/console?incident=color-name"
-            className="flex items-center gap-1.5 rounded bg-[var(--color-accent)] px-3.5 py-1.5 text-sm font-semibold text-[var(--color-surface-0)] transition-opacity hover:opacity-90"
-          >
-            Console <ArrowRight size={14} />
-          </Link>
         </nav>
+
+        <Link
+          href="/console?incident=color-name"
+          className="flex items-center gap-1.5 justify-self-end rounded bg-[var(--color-accent)] px-3.5 py-1.5 text-sm font-semibold text-[var(--color-surface-0)] transition-opacity hover:opacity-90"
+        >
+          Console <ArrowRight size={14} />
+        </Link>
       </div>
     </header>
   );
